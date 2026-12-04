@@ -1,8 +1,8 @@
 #!/bin/sh
-if command -v plack > /dev/null 2>&1; then
-    plack .
+if command -v blue > /dev/null 2>&1; then
+    blue .
     if [ $? -ne 0 ]; then
-        echo "pre-commit: plack found issues. Fix them or commit with --no-verify."
+        echo "pre-commit: blue found issues. Fix them or commit with --no-verify."
         exit 1
     fi
 fi

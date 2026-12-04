@@ -197,7 +197,7 @@ Apps currently available in the pynosaur ecosystem:
 - **doc** - Documentation viewer for pynosaur CLI tools
 - **sock** - Socket communication tool
 - **path** - File and directory finder
-- **plack** - Simple Python linter
+- **blue** - Simple Python linter
 
 To see all available apps, run:
 ```bash
