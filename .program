@@ -1,5 +1,5 @@
 name: pget
-version: 1.0.0
+version: 1.0.1
 author: @spacemany2k38
 description: Pure Python package manager for pynosaur ecosystem
 type: cli-tool

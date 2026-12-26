@@ -1,5 +1,5 @@
 NAME: pget
-VERSION: "1.0.0"
+VERSION: "1.0.1"
 DESCRIPTION: >
   Pure Python package manager for the Pynosaur ecosystem. Installs, updates, lists, and removes Pynosaur CLI tools. Supports two installation modes:
 

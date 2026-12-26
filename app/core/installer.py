@@ -210,14 +210,21 @@ class Installer:
 
     def uninstall(self, app_name):
         """Uninstall a package - removes binary, helper directory, and temp cache."""
-        binary = find_existing_binary(app_name)
-        if not binary:
+        local = get_binary_path(app_name)
+        found = find_existing_binary(app_name)
+        if not found and not local.is_symlink():
             self.logger.error(f"{app_name} is not installed")
             return False
 
         self.logger.progress(f"Uninstalling {app_name}")
-        binary.unlink()
+        # The link in the system bin goes first (it is recognised by where
+        # it points), then the program itself in ~/.pget/bin.
         unlink_from_system_bin(app_name)
+        if local.exists() or local.is_symlink():
+            local.unlink()
+        elif found.exists():
+            # An older pget left a copy that only lives in the system bin.
+            found.unlink()
 
         # Remove entire helper directory (doc, data, config, cache, metadata)
         app_dir = get_app_dir(app_name)

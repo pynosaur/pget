@@ -58,6 +58,10 @@ def update_pget_self(
 
     current_version = installer.get_installed_version('pget')
     current_binary = find_existing_binary('pget') or get_binary_path('pget')
+    if current_binary.is_symlink():
+        # /usr/local/bin/pget is a link to the real program in ~/.pget/bin;
+        # update the program and leave the link pointing at it.
+        current_binary = current_binary.resolve()
 
     # If pget was installed as a script, always use script mode for self-update
     pkg_info = get_package_info('pget')

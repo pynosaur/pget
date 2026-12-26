@@ -277,6 +277,25 @@ class TestReplace(unittest.TestCase):
             self.assertEqual(leftovers, [])
             installer.uninstall("sturdy")
 
+    def test_remove_takes_program_and_system_link(self):
+        installer = Installer()
+        with tempfile.TemporaryDirectory() as tmp:
+            system_bin = Path(tmp) / "system-bin"
+            system_bin.mkdir()
+            source = Path(tmp) / "source"
+            source.write_bytes(ONE)
+            with mock.patch.object(paths, "SYSTEM_BIN", system_bin):
+                installer.install_binary(source, "linked", "0.1.0", "", "test")
+                link = system_bin / "linked"
+                program = paths.get_binary_path("linked")
+                self.assertTrue(link.is_symlink())
+                self.assertTrue(program.exists())
+                self.assertTrue(installer.uninstall("linked"))
+                self.assertFalse(link.is_symlink())
+                self.assertFalse(program.exists())
+                self.assertFalse(installer.is_installed("linked"))
+                self.assertFalse(installer.uninstall("linked"))
+
     def test_failed_download_keeps_installed_tool(self):
         installer = Installer()
         with tempfile.TemporaryDirectory() as tmp:

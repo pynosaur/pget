@@ -598,6 +598,6 @@ Ahoy there! Code, code:
 
 ## Project Status
 
-pget 1.0.0 is stable. Installs, updates and downgrades verify what they download and never remove a working tool before its replacement is ready.
+pget 1.0 is stable. Installs, updates and downgrades verify what they download and never remove a working tool before its replacement is ready.
 
 Developed by [Victor Matos](https://www.linkedin.com/in/vvrmatos) ([@SpacemanY2K38](https://github.com/vvrmatos)). Part of [Pynosaur](https://pynosaur.org).
