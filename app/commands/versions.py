@@ -6,6 +6,7 @@
 from ..core.config import PYNOSAUR_ORG, GITHUB_API
 from ..core.fetcher import GitHubFetcher
 from ..utils.logger import get_logger
+from ..utils.names import NAME_RULE, is_valid_name
 
 
 def run(args):
@@ -18,9 +19,18 @@ def run(args):
         logger.error("Usage: pget versions <app_name>")
         return False
 
-    app_name = args[0]
+    no_verify_ssl = '--no-verify-ssl' in args
+    args = [a for a in args if a != '--no-verify-ssl']
     logger = get_logger()
-    fetcher = GitHubFetcher()
+    if not args:
+        logger.error("Usage: pget versions <app_name>")
+        return False
+
+    app_name = args[0]
+    if not is_valid_name(app_name):
+        logger.error(f"Invalid package name '{app_name}': {NAME_RULE}")
+        return False
+    fetcher = GitHubFetcher(verify_ssl=not no_verify_ssl)
 
     url = (
         f"{GITHUB_API}/repos/{PYNOSAUR_ORG}"

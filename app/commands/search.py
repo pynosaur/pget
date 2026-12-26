@@ -14,7 +14,9 @@ def run(args):
     Usage: pget search [query]
     """
     logger = get_logger()
-    fetcher = GitHubFetcher()
+    no_verify_ssl = '--no-verify-ssl' in args
+    args = [a for a in args if a != '--no-verify-ssl']
+    fetcher = GitHubFetcher(verify_ssl=not no_verify_ssl)
 
     url = f"{GITHUB_API}/orgs/{PYNOSAUR_ORG}/repos?per_page=100"
     repos = fetcher.fetch_json(url)
@@ -33,7 +35,7 @@ def run(args):
         repos = [
             r for r in repos
             if query in r["name"].lower()
-            or query in r.get("description", "").lower()
+            or query in (r.get("description") or "").lower()
         ]
 
     installable_repos = []

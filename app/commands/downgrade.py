@@ -8,6 +8,7 @@ from ..core.fetcher import GitHubFetcher
 from ..core.installer import Installer
 from ..utils.logger import get_logger
 from ..utils.metadata import get_package_info
+from ..utils.names import NAME_RULE, is_valid_name, is_valid_version
 
 
 def _version_tuple(v):
@@ -99,6 +100,9 @@ def run(args):
         else:
             # No version specified — show available older versions
             logger = get_logger()
+            if not is_valid_name(part):
+                logger.error(f"Invalid package name '{part}': {NAME_RULE}")
+                return False
             installer = Installer()
             if not installer.is_installed(part):
                 logger.error(f"{part} is not installed")
@@ -118,6 +122,11 @@ def run(args):
     overall_success = True
 
     for app_name, target_version in targets:
+        if not is_valid_name(app_name) or not is_valid_version(target_version):
+            logger.error(f"Invalid package or version: {app_name}@{target_version}")
+            overall_success = False
+            continue
+
         if not installer.is_installed(app_name):
             logger.error(f"{app_name} is not installed")
             overall_success = False
@@ -148,8 +157,8 @@ def run(args):
             if pkg_info and pkg_info.get('platform') == 'script':
                 effective_script = True
 
-        installer.uninstall(app_name)
-
+        # install replaces the current version itself, and only once the
+        # requested one has been downloaded.
         from .install import run as install_run
         install_args = []
         if effective_script:

@@ -3,17 +3,23 @@
 # Author: @spacemany2k38
 # 2025-12-24
 
+import hashlib
+import hmac
+import http.client
 import json
 import os
+import shutil
 import ssl
 import tarfile
 import urllib.error
 import urllib.request
 from pathlib import Path
 from ..utils.logger import get_logger
+from ..utils.names import NAME_RULE, VERSION_RULE, is_valid_name, is_valid_version
 from ..utils.paths import get_cache_path, get_temp_cache_dir
 from ..utils.platform import get_platform_string
 from .config import GITHUB_API, GITHUB_RAW, PYNOSAUR_ORG
+from .errors import IntegrityError, PgetError
 
 _CERT_PATHS = [
     "/etc/ssl/cert.pem",
@@ -22,11 +28,36 @@ _CERT_PATHS = [
     "/usr/local/etc/openssl@3/cert.pem",
     "/opt/homebrew/etc/openssl/cert.pem",
     "/usr/local/etc/openssl/cert.pem",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/ssl/ca-bundle.pem",
 ]
+
+_DIGEST_PREFIX = "sha256:"
+
+
+def sha256_file(path):
+    """SHA-256 of a file, as lowercase hex."""
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _is_cert_failure(error):
+    """True if a URLError was caused by certificate verification."""
+    reason = getattr(error, "reason", None)
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return True
+    return "CERTIFICATE_VERIFY_FAILED" in str(reason)
 
 
 def _build_ssl_context(verify):
-    """Build an SSL context that works across macOS/Linux Python installs."""
+    """Build an SSL context that works across macOS/Linux Python installs.
+
+    Returns None only when certificates cannot be verified at all.
+    """
     if not verify:
         return ssl._create_unverified_context()
 
@@ -38,8 +69,14 @@ def _build_ssl_context(verify):
             context=ctx,
         )
         return ctx
-    except urllib.error.URLError:
-        pass
+    except urllib.error.HTTPError:
+        # GitHub answered (rate limit, etc.): the certificate was accepted.
+        return ctx
+    except (urllib.error.URLError, OSError) as e:
+        if not _is_cert_failure(e):
+            # Offline or timed out: the default certificates are not the
+            # problem, so keep verifying with them.
+            return ctx
 
     try:
         import certifi
@@ -53,7 +90,7 @@ def _build_ssl_context(verify):
             try:
                 ctx = ssl.create_default_context(cafile=path)
                 return ctx
-            except OSError:
+            except (OSError, ssl.SSLError):
                 continue
 
     return None
@@ -77,10 +114,20 @@ class GitHubFetcher:
         else:
             self.ssl_context = _build_ssl_context(verify=True)
             if self.ssl_context is None:
-                self.logger.warning(
-                    "Could not find CA certificates; falling back to unverified SSL",
+                raise PgetError(
+                    "No CA certificates found, so GitHub cannot be verified. "
+                    "Install your system's CA certificates and try again, or "
+                    "pass --no-verify-ssl to go ahead without verification."
                 )
-                self.ssl_context = ssl._create_unverified_context()
+
+    def _check_name(self, app_name):
+        """Refuse names that could point outside the pynosaur organization."""
+        if not is_valid_name(app_name):
+            raise PgetError(f"Invalid package name '{app_name}': {NAME_RULE}")
+
+    def _check_version(self, version):
+        if not is_valid_version(version):
+            raise PgetError(f"Invalid version '{version}': {VERSION_RULE}")
 
     def fetch_json(self, url, timeout=30):
         """Fetch a URL and return parsed JSON (None on error/404)."""
@@ -95,9 +142,17 @@ class GitHubFetcher:
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
-            raise
+            if e.code in (403, 429):
+                raise PgetError(
+                    f"GitHub refused the request (HTTP {e.code}), most likely "
+                    "its hourly rate limit. Wait a few minutes and try again."
+                ) from e
+            raise PgetError(f"GitHub returned HTTP {e.code} for {url}") from e
         except urllib.error.URLError as e:
             self.logger.error(f"Network error: {e.reason}")
+            return None
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            self.logger.error(f"Network error: {e}")
             return None
 
     def url_exists(self, url, timeout=5):
@@ -108,7 +163,7 @@ class GitHubFetcher:
                 req, timeout=timeout, context=self.ssl_context,
             )
             return True
-        except (urllib.error.HTTPError, urllib.error.URLError):
+        except (urllib.error.URLError, OSError, http.client.HTTPException):
             return False
 
     def _api_request(self, url):
@@ -116,8 +171,13 @@ class GitHubFetcher:
         return self.fetch_json(url)
 
     def _download_file(self, url, dest_path):
-        """Download file from URL."""
+        """Download file from URL.
+
+        The data lands in a temporary file first and is renamed into place
+        only when complete, so a broken download never leaves a half file.
+        """
         self.logger.debug(f"Downloading from {url}")
+        part_path = dest_path.with_name(dest_path.name + ".part")
 
         try:
             with urllib.request.urlopen(
@@ -130,16 +190,29 @@ class GitHubFetcher:
                     self.logger.info(f"Downloading {dest_path.name} ({size_mb:.1f} MB)")
 
                 content = response.read()
+                if total_size and len(content) != total_size:
+                    self.logger.error(
+                        f"Download failed: got {len(content)} of {total_size} bytes",
+                    )
+                    return None
 
                 dest_path.parent.mkdir(parents=True, exist_ok=True)
-                with dest_path.open('wb') as f:
+                with part_path.open('wb') as f:
                     f.write(content)
+                os.replace(part_path, dest_path)
 
                 self.logger.info(f"Downloaded {dest_path.name}")
                 return dest_path
         except urllib.error.URLError as e:
-            self.logger.error(f"Download failed: {e.reason}")
-            return None
+            self.logger.error(f"Download failed: {getattr(e, 'reason', e)}")
+        except (OSError, http.client.HTTPException) as e:
+            self.logger.error(f"Download failed: {e}")
+
+        try:
+            part_path.unlink()
+        except OSError:
+            pass
+        return None
 
     def _safe_extractall(self, tar, extract_root):
         """Manual member validation for Pythons without extraction
@@ -158,12 +231,14 @@ class GitHubFetcher:
 
     def get_repo_info(self, app_name):
         """Get repository information."""
+        self._check_name(app_name)
         url = f"{self.api_base}/repos/{self.org}/{app_name}"
         self.logger.debug(f"Fetching repo info: {url}")
         return self._api_request(url)
 
     def get_latest_release(self, app_name):
         """Get latest release information."""
+        self._check_name(app_name)
         url = f"{self.api_base}/repos/{self.org}/{app_name}/releases/latest"
         self.logger.debug(f"Fetching latest release: {url}")
         return self._api_request(url)
@@ -178,6 +253,8 @@ class GitHubFetcher:
         Returns:
             Release info dict or None if not found
         """
+        self._check_name(app_name)
+        self._check_version(tag)
         # Ensure tag has 'v' prefix
         if not tag.startswith('v'):
             tag = f"v{tag}"
@@ -187,7 +264,11 @@ class GitHubFetcher:
         return self._api_request(url)
 
     def _download_release_asset(self, app_name, release, asset_name):
-        """Download a named asset from a GitHub release."""
+        """Download a named asset from a GitHub release and verify it.
+
+        The file must match the SHA-256 that GitHub publishes for the asset.
+        Raises IntegrityError when it does not, or when no checksum exists.
+        """
         assets = release.get("assets", []) if release else []
         match = next((a for a in assets if a.get("name") == asset_name), None)
         if not match:
@@ -199,8 +280,33 @@ class GitHubFetcher:
             self.logger.error(f"Asset {asset_name} missing download URL")
             return None
 
+        digest = str(match.get("digest") or "").strip().lower()
+        expected = digest[len(_DIGEST_PREFIX):]
+        if not digest.startswith(_DIGEST_PREFIX) or len(expected) != 64:
+            raise IntegrityError(
+                f"GitHub published no SHA-256 checksum for {asset_name}, so "
+                "it cannot be verified and was not installed. "
+                f"To install from source instead: pget install --script {app_name}"
+            )
+
         cache_path = get_cache_path(app_name, asset_name)
         result = self._download_file(download_url, cache_path)
+        if not result:
+            return None
+
+        actual = sha256_file(result)
+        if not hmac.compare_digest(actual, expected):
+            try:
+                result.unlink()
+            except OSError:
+                pass
+            raise IntegrityError(
+                f"Checksum mismatch for {asset_name}: expected {expected}, "
+                f"got {actual}. The download was deleted and nothing was "
+                "installed."
+            )
+
+        self.logger.info(f"Verified {asset_name} (sha256 {actual[:16]})")
         return result
 
     def download_binary(self, app_name, platform=None, version=None):
@@ -235,13 +341,19 @@ class GitHubFetcher:
             f"Looking for binary: {app_name}-{version_clean}-{platform} "
             f"(or legacy {app_name}-{platform})",
         )
-        # Versioned asset first, then legacy name-platform only
+        # Versioned asset first, then legacy name-platform only. Releases
+        # name 64-bit Intel/AMD builds "amd64"; pget calls them "x86_64".
+        platforms = [platform]
+        if platform.endswith("-x86_64"):
+            platforms.append(platform[:-len("x86_64")] + "amd64")
         candidates = [
-            f"{app_name}-{version_clean}-{platform}",
-            f"{app_name}-{platform}",
-        ]
+            f"{app_name}-{version_clean}-{name}" for name in platforms
+        ] + [f"{app_name}-{name}" for name in platforms]
+        published = {a.get("name") for a in release.get("assets", [])}
         cache_path = None
         for binary_name in candidates:
+            if binary_name not in published:
+                continue
             cache_path = self._download_release_asset(
                 app_name, release, binary_name,
             )
@@ -262,6 +374,11 @@ class GitHubFetcher:
             edge: If True, always use main branch; if False, prefer latest release
             version: Specific version to download (e.g., "0.1.0"), overrides edge mode
         """
+        self._check_name(app_name)
+        if version:
+            self._check_version(version)
+        if not is_valid_name(ref):
+            raise PgetError(f"Invalid git ref '{ref}'")
         self.logger.progress(f"Downloading source for {app_name}")
 
         # Use specific version if provided
@@ -314,7 +431,10 @@ class GitHubFetcher:
         if not tar_path:
             return None
 
+        # Start from an empty directory: a tree left by an earlier version
+        # must never be picked up in place of the one just downloaded.
         extract_root = get_temp_cache_dir(app_name) / "src"
+        shutil.rmtree(extract_root, ignore_errors=True)
         extract_root.mkdir(parents=True, exist_ok=True)
 
         self.logger.info(f"Extracting source code...")
@@ -328,7 +448,7 @@ class GitHubFetcher:
                     # Python builds without the filter parameter
                     self._safe_extractall(tar, extract_root)
             self.logger.info("Extraction complete")
-        except tarfile.TarError as e:
+        except (tarfile.TarError, OSError, EOFError) as e:
             self.logger.error(f"Failed to extract source: {e}")
             return None
 

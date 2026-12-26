@@ -9,6 +9,7 @@ from pathlib import Path
 from ..core.fetcher import GitHubFetcher
 from ..core.installer import Installer
 from ..utils.logger import get_logger
+from ..utils.names import NAME_RULE, is_valid_name
 from ..utils.paths import get_binary_path, get_doc_dir, find_existing_binary
 from ..utils.platform import get_platform_string
 
@@ -131,7 +132,18 @@ def update_pget_self(
         # Try downloading binary first (unless build mode)
         if not build_mode:
             binary_result = fetcher.download_binary('pget', platform)
-            if binary_result and binary_result[0]:
+            usable = bool(binary_result and binary_result[0])
+            if usable:
+                # Never swap in a pget that cannot start on this machine.
+                binary_result[0].chmod(0o755)
+                installer._sanitize_binary(binary_result[0])
+                usable = installer.binary_runs(binary_result[0])
+                if not usable:
+                    logger.warning(
+                        "The new pget release binary does not run on this "
+                        "system; updating from source instead"
+                    )
+            if usable:
                 new_binary_path, _ = binary_result
 
                 # Backup and replace strategy
@@ -205,15 +217,31 @@ def update_pget_self(
         return False
 
     source_path, version_tag = source_result
+    new_version = latest_version if not edge_mode else 'main'
 
-    # Uninstall current version
-    installer.uninstall('pget')
+    # The running pget is replaced only by something that was built or
+    # copied completely; it is never removed first.
+    bazel = shutil.which("bazelisk") or shutil.which("bazel")
+    if not bazel:
+        if build_mode:
+            logger.error("--build requires Bazel but it's not installed")
+            return False
+        logger.info("No Bazel here; installing pget as a Python script")
+        success = install_as_script(
+            source_path,
+            'pget',
+            new_version,
+            'https://github.com/pynosaur/pget',
+        )
+        if success:
+            logger.info("Restart pget to use the new version")
+        return success
 
     # Build and install from downloaded source
     success = installer.install_with_bazel(
         source_path=source_path,
         app_name='pget',
-        version=latest_version if not edge_mode else 'main',
+        version=new_version,
         source_url="https://github.com/pynosaur/pget",
         platform=platform,
     )
@@ -330,6 +358,11 @@ def run(args):
     overall = True
 
     for app_name in names:
+        if not is_valid_name(app_name):
+            logger.error(f"Invalid package name '{app_name}': {NAME_RULE}")
+            overall = False
+            continue
+
         # Special handling for self-update
         if app_name == 'pget':
             ok = update_pget_self(
@@ -358,8 +391,6 @@ def run(args):
                 f'Updating {app_name} from {current_version} to latest main (--edge '
                 f'mode)'
             )
-            installer.uninstall(app_name)
-
             from .install import run as install_run
             install_args = []
             if edge_mode:
@@ -368,8 +399,10 @@ def run(args):
                 install_args.append('--script')
             if build_mode:
                 install_args.append('--build')
+            if no_verify_ssl:
+                install_args.append('--no-verify-ssl')
             install_args.append(app_name)
-            ok = install_run(install_args)
+            ok = install_run(install_args, replace=True)
             overall = overall and ok
             continue
 
@@ -419,16 +452,23 @@ def run(args):
             continue
 
         logger.info(f"Updating {app_name} from {current_version} to {latest_version}")
-        installer.uninstall(app_name)
 
+        # The installed version stays where it is until the new one has been
+        # downloaded and verified, so a failed update never removes a tool.
         from .install import run as install_run
         install_args = []
         if script_mode:
             install_args.append('--script')
         if build_mode:
             install_args.append('--build')
+        if no_verify_ssl:
+            install_args.append('--no-verify-ssl')
         install_args.append(app_name)
-        ok = install_run(install_args)
+        ok = install_run(install_args, replace=True)
+        if not ok:
+            logger.error(
+                f"Update failed; {app_name} {current_version} is still installed"
+            )
         overall = overall and ok
 
     return overall

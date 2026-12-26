@@ -3,6 +3,7 @@
 # Author: @spacemany2k38
 # 2025-12-24
 
+import os
 import platform
 import shutil
 import stat
@@ -70,23 +71,71 @@ class Installer:
         except FileNotFoundError:
             pass
 
+    def binary_runs(self, binary_path):
+        """True if the program starts on this machine (`--version` exits 0).
+
+        A release binary can be valid and still not run here, for example
+        when the system C library is older than the one it was built with.
+        """
+        try:
+            result = subprocess.run(
+                [str(binary_path), "--version"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            self.logger.debug(f"{binary_path.name} did not start: {e}")
+            return False
+        if result.returncode != 0:
+            lines = result.stderr.decode(errors="replace").strip().splitlines()
+            if lines:
+                self.logger.debug(lines[0])
+        return result.returncode == 0
+
+    def _place_binary(self, source, dest, check=False):
+        """Put an executable at dest in one step.
+
+        The new file is prepared next to dest and renamed over it, so dest is
+        always either the old program or the complete new one, and replacing
+        a program that is running works. With check=True the new file must
+        start on this machine first; if it does not, dest is left untouched
+        and False is returned.
+        """
+        staged = dest.with_name(f".{dest.name}.new")
+        try:
+            shutil.copy(source, staged)
+            staged.chmod(
+                staged.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH,
+            )
+            self._sanitize_binary(staged)
+            if check and not self.binary_runs(staged):
+                return False
+            os.replace(staged, dest)
+            return True
+        finally:
+            if staged.exists():
+                staged.unlink()
+
     def install_binary(self, binary_path, app_name, version, source_url, platform):
         """Install binary to ~/.pget/bin."""
         dest = get_binary_path(app_name)
 
+        self.logger.progress(f"Installing {app_name} to {dest}")
+
+        # Copy binary to bin directory and make it executable, but only if
+        # it actually runs here. Otherwise the caller installs from source.
+        if not self._place_binary(binary_path, dest, check=True):
+            self.logger.warning(
+                f"The {app_name} release binary does not run on this system "
+                "(it was built for a newer one); installing from source instead"
+            )
+            return False
+
         # Drop any script-mode tree so ~/.pget/script/<app> is not confused with
         # Nuitka onefile extraction or stale wrappers (fixes broken bin stubs).
         uninstall_script(app_name)
-
-        self.logger.progress(f"Installing {app_name} to {dest}")
-
-        # Copy binary to bin directory
-        shutil.copy(binary_path, dest)
-
-        # Make executable
-        dest.chmod(dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-
-        self._sanitize_binary(dest)
 
         # Save metadata
         save_package_info(app_name, version, source_url, platform)
@@ -146,10 +195,7 @@ class Installer:
         dest = get_binary_path(app_name)
 
         self.logger.progress(f"Installing {app_name} to {dest}")
-        shutil.copy(built_path, dest)
-        dest.chmod(dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-
-        self._sanitize_binary(dest)
+        self._place_binary(built_path, dest)
 
         # Install documentation
         self.install_doc_files(source_path, app_name)

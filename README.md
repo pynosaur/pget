@@ -14,6 +14,7 @@ pget install yday
 - [Installation](#installation)
 - [Quick Start](#quick-start)
 - [Features](#features)
+- [Security](#security)
 - [Commands](#commands)
 - [Example Apps](#example-apps)
 - [Requirements](#requirements)
@@ -32,6 +33,10 @@ pget is a package manager designed specifically for standalone Python CLI applic
 - Automatically downloads pre-built binaries for your platform
 - Falls back to building from source when needed
 - Everything lives in `~/.pget/bin` (including pget itself) - clean and isolated
+
+**Used in real work:**
+
+pget and the Pynosaur tools are an educational project, and they have also been used on real projects at large companies, including in the cybersecurity industry, on machines where `apt`, `pip` and PyPI were not available.
 
 **Use Cases:**
 
@@ -101,12 +106,26 @@ pget remove yday
 ## Features
 
 - **Pure Python** - No external dependencies, uses only standard library
-- **Cross-platform** - Works on macOS, Linux, and Windows
-- **Smart Installation** - Downloads pre-built binaries when available, builds from source as fallback
+- **Cross-platform** - Release binaries for macOS and Linux; script mode anywhere Python 3 runs
+- **Smart Installation** - Downloads pre-built binaries when available, installs from source as fallback
+- **Verified downloads** - Every release binary is checked against its published SHA-256 before it is installed
+- **Safe updates** - The installed version stays in place until the new one is downloaded, verified and able to run
 - **Simple CLI** - Familiar package manager commands (install, remove, list, update, search)
 - **Self-contained** - Everything lives in `~/.pget/bin` (including pget itself), automatically added to your PATH
 - **Standalone Binaries** - Apps compiled with Nuitka for fast startup and no runtime dependencies
 - **System-aware installs** - Attempts system-wide install (`/usr/local/bin`) with sudo, falling back to user installs if not permitted
+
+## Security
+
+pget only installs what it can verify.
+
+- **Verified connection** - GitHub is reached over HTTPS with certificate verification. If no CA certificates are found, pget stops. `--no-verify-ssl` is the only way around it, and it has to be typed.
+- **Verified files** - GitHub publishes a SHA-256 checksum for every release file. pget downloads the binary, computes its SHA-256 and compares the two. On a mismatch, or when no checksum is published, the file is deleted and nothing is installed.
+- **Plain names only** - Package names may contain letters, digits, `-` and `_`. Anything else is refused before a request is made, so a name can never point outside the `pynosaur` organization or outside `~/.pget`.
+- **Nothing is removed first** - An update or downgrade replaces the installed tool in one step, after the new one is ready. If anything fails, the version you had is still there.
+- **Runs here or not at all** - A release binary that cannot start on your system (for example, built for a newer C library) is not installed. pget installs the tool from source instead.
+
+The checksum proves the file is the one GitHub holds for that release and that it arrived intact. It is not a signature by the author.
 
 ## Commands
 
@@ -185,6 +204,7 @@ pget                 Pure Python package manager for pynosaur ecosystem
 - `-h, --help` - Show help message
 - `-v, --version` - Show version information
 - `--verbose` - Enable verbose output
+- `--no-verify-ssl` - Skip certificate verification (not recommended)
 
 ## Example Apps
 
@@ -206,14 +226,13 @@ pget search
 
 ## Requirements
 
-- Python 3.6 or higher
+- Python 3 (tested on 3.10 to 3.13) to run pget from source or to install tools in script mode
 - Internet connection (for downloading packages)
 - Bazel or Bazelisk (optional, only needed for building from source when no binary is available)
 
 **Platform Support:**
-- macOS (ARM64 and x86_64)
-- Linux (x86_64 and ARM64)
-- Windows (x86_64)
+- Release binaries: macOS (Apple Silicon), Linux (x86-64 and ARM64)
+- Any other system with Python 3: script mode (`pget install --script <app>`), which pget also falls back to on its own
 
 ## License
 
@@ -346,30 +365,25 @@ if __name__ == "__main__":
 
 For faster installation, provide pre-compiled binaries in GitHub releases:
 
-1. **Naming Convention**: `{app_name}-{platform}`
-   - Examples: `yday-darwin-arm64`, `yday-linux-x86_64`, `yday-windows-x86_64`
+1. **Naming Convention**: `{app_name}-{version}-{platform}`
+   - Examples: `yday-0.1.4-darwin-arm64`, `yday-0.1.4-linux-amd64`, `yday-0.1.4-linux-arm64`
+   - The older form `{app_name}-{platform}` is still accepted
 
 2. **Supported Platforms**:
    - `darwin-arm64` (Apple Silicon macOS)
-   - `darwin-x86_64` (Intel macOS)
-   - `linux-x86_64` (Linux x86_64)
+   - `linux-amd64` (Linux x86-64)
    - `linux-arm64` (Linux ARM64)
-   - `windows-x86_64` (Windows x86_64)
 
 3. **Release Process**:
-   - Create a GitHub release with tag (e.g., `v0.1.0`)
-   - Upload binary assets with the correct naming convention
-   - Upload a source tarball (e.g., `<app_name>-source.tar.gz`)
+   - The `release.yml` workflow builds the three binaries and publishes them under the tag `v{version}` on every push to `main` that changes `app/`, `doc/` or `.program`
+   - GitHub computes the SHA-256 of each file; pget checks it on install
 
 #### Source Build Fallback
 
-If no release binary is available, pget will:
+If no release binary is available, or it cannot run on the user's system, pget will:
 1. Download the source code from the repository
-2. Look for `MODULE.bazel` or `BUILD` file
-3. Build using Bazel with the target `//:{app_name}_bin`
-4. Install the resulting binary
-
-**Note**: Users need Bazel (or bazelisk) installed for source builds.
+2. Build with Bazel (target `//:{app_name}_bin`) if Bazel or bazelisk is installed
+3. Otherwise install the source as a Python script, with a launcher in `~/.pget/bin/`
 
 ### Documentation
 
@@ -427,14 +441,15 @@ pget is designed for **CLI (Command Line Interface) tools**:
 
 When a user runs `pget install <app_name>`:
 
-1. **Check Repository**: Verifies app exists in `pynosaur` organization
-2. **Try Binary Download**: Looks for release binary matching user's platform
-3. **Fallback to Source**: If no binary, downloads source and builds with Bazel
-4. **Install Binary**: Copies binary to `~/.pget/bin/`
-5. **Install Documentation**: Copies `doc/` to `~/.pget/helpers/<app_name>/doc/`
-6. **Create Metadata**: Saves install info to `~/.pget/helpers/<app_name>/.pget-metadata.json`
-7. **Make Executable**: Sets executable permissions
-8. **Update PATH**: Ensures `~/.pget/bin` is in user's PATH
+1. **Check Name**: Refuses anything that is not a plain package name
+2. **Check Repository**: Verifies app exists in `pynosaur` organization
+3. **Try Binary Download**: Looks for release binary matching user's platform
+4. **Verify**: Compares the file's SHA-256 with the one GitHub publishes, then checks that the binary starts
+5. **Fallback to Source**: If there is no usable binary, downloads source and builds with Bazel or installs as a script
+6. **Install Binary**: Moves the binary into `~/.pget/bin/` in one step
+7. **Install Documentation**: Copies `doc/` to `~/.pget/helpers/<app_name>/doc/`
+8. **Create Metadata**: Saves install info to `~/.pget/helpers/<app_name>/.pget-metadata.json`
+9. **Update PATH**: Ensures `~/.pget/bin` is in user's PATH
 
 ### Data Storage and Directory Structure
 
@@ -577,4 +592,6 @@ Ahoy there! Code, code:
 
 ## Project Status
 
-pget is in active development. The core functionality is stable and ready for use, but APIs may change as the project evolves.
+pget 1.0.0 is stable. Installs, updates and downgrades verify what they download and never remove a working tool before its replacement is ready.
+
+Developed by [Victor Matos](https://www.linkedin.com/in/vvrmatos) ([@SpacemanY2K38](https://github.com/vvrmatos)). Part of [Pynosaur](https://pynosaur.org).

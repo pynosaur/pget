@@ -5,6 +5,7 @@
 
 from ..core.installer import Installer
 from ..utils.logger import get_logger
+from ..utils.names import NAME_RULE, is_valid_name
 
 
 def _parse_names(args):
@@ -31,6 +32,10 @@ def run(args):
     installer = Installer()
     overall = True
     for name in names:
+        if not is_valid_name(name):
+            logger.error(f"Invalid package name '{name}': {NAME_RULE}")
+            overall = False
+            continue
         ok = installer.uninstall(name)
         overall = overall and ok
     return overall

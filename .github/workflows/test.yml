@@ -46,6 +46,8 @@ jobs:
         python test/test_platform.py
         python test/test_paths.py
         python test/test_config.py
+        python test/test_version.py
+        python test/test_security.py
   
   test-integration:
     runs-on: macos-latest

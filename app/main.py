@@ -15,6 +15,7 @@ if __name__ == "__main__" and __package__ is None:
 
 from app.commands import install, remove, update, search, versions, downgrade
 from app.commands import list as list_cmd
+from app.core.errors import PgetError
 from app.utils.logger import get_logger, set_verbose
 from app.utils.paths import PGET_BIN
 from app.utils.doc_reader import read_app_doc, get_field, get_list_field
@@ -147,6 +148,8 @@ def main():
             command_args = ['--build'] + command_args
         if no_verify_ssl:
             command_args = ['--no-verify-ssl'] + command_args
+    elif command in ('search', 'versions') and no_verify_ssl:
+        command_args = ['--no-verify-ssl'] + command_args
 
     # Execute command
     if command in COMMANDS:
@@ -157,6 +160,10 @@ def main():
             logger = get_logger()
             logger.warning("Operation cancelled")
             return 130
+        except PgetError as e:
+            logger = get_logger()
+            logger.error(str(e))
+            return 1
         except Exception as e:
             logger = get_logger()
             logger.error(f"Unexpected error: {e}")

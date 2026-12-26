@@ -3,6 +3,7 @@
 # Author: @spacemany2k38
 # 2025-12-27
 
+import os
 import shutil
 import stat
 from pathlib import Path
@@ -110,10 +111,14 @@ sys.path.insert(0, str(_root))
 from app.main import main
 sys.exit(main())
 """.format(app_name=app_name)
-    wrapper_path.write_text(wrapper_content)
-    wrapper_path.chmod(
-        wrapper_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH,
+    # Written next to the final path and renamed over it, so a program that
+    # is running (or a previous binary install) is replaced in one step.
+    staged = wrapper_path.with_name(f".{app_name}.new")
+    staged.write_text(wrapper_content)
+    staged.chmod(
+        staged.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH,
     )
+    os.replace(staged, wrapper_path)
     logger.debug(f"Created executable: {wrapper_path}")
 
     # Install documentation to helpers

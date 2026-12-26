@@ -1,5 +1,5 @@
 NAME: pget
-VERSION: "0.2.9"
+VERSION: "1.0.0"
 DESCRIPTION: >
   Pure Python package manager for the Pynosaur ecosystem. Installs, updates, lists, and removes Pynosaur CLI tools. Supports two installation modes:
 
@@ -34,7 +34,7 @@ OPTIONS:
   - "--build                 Force compile from source with Bazel+Nuitka"
   - "--edge                  Install from latest main branch (not a tagged release)"
   - "--all, -a               Update all installed packages (for update command)"
-  - "--no-verify-ssl         Skip SSL certificate verification"
+  - "--no-verify-ssl         Skip SSL certificate verification (not recommended; pget stops without certificates unless this is given)"
 EXAMPLES:
   - "pget install yday              # Install latest release binary"
   - "pget install --script see      # Force script mode (no Bazel required)"
@@ -55,6 +55,10 @@ NOTES:
   - "Script installs: source in ~/.pget/scripts/<app>/, launcher in ~/.pget/bin/<app>."
   - "Binary installs: binaries in ~/.pget/bin/; helper docs/data in ~/.pget/helpers/<app>/."
   - "Self-update: replaces running binary via temporary swap; old binary cleaned up on next run."
+  - "Verification: every release binary must match the SHA-256 that GitHub publishes for it; on a mismatch nothing is installed."
+  - "Updates and downgrades keep the installed version until the new one is downloaded, verified and able to run."
+  - "A release binary that cannot start on this system is not installed; the tool is installed from source instead."
+  - "Package names: letters, digits, '-' and '_' only."
   - "Build fallback: uses Bazel+Nuitka when no release asset and user chooses to build."
   - "Exit codes reflect command success/failure; stderr carries error details."
 
