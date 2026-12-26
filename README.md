@@ -47,21 +47,29 @@ pget and the Pynosaur tools are an educational project, and they have also been 
 
 ## Installation
 
-### Option 1: Clone and Run (Quick Start)
+### Option 1: Let pget install itself (Recommended)
 
-No build required - start using pget immediately:
+All you need is Python 3 and git:
 
 ```bash
 git clone https://github.com/pynosaur/pget.git
 cd pget
-python app/main.py --help
+python3 app/main.py install pget
 ```
 
-With this option, use `python app/main.py` for all commands.
+pget downloads its own release binary, verifies it, puts it in `~/.pget/bin` and adds that folder to your PATH. Where no binary fits your system, it installs itself as a Python script instead. Open a new shell and use `pget` from anywhere.
 
-### Option 2: Build Standalone Binary (Recommended)
+### Option 2: Run from the clone
 
-Build once, then use the `pget` command anywhere. Requires Bazel or Bazelisk:
+No install at all. After cloning, use `python3 app/main.py` in place of `pget` for every command:
+
+```bash
+python3 app/main.py --help
+```
+
+### Option 3: Build the binary yourself
+
+Requires Bazel or Bazelisk:
 
 ```bash
 git clone https://github.com/pynosaur/pget.git
@@ -78,7 +86,7 @@ Now you can use `pget` directly from anywhere (instead of `python app/main.py`).
 
 ## Quick Start
 
-If running from source, use `python app/main.py`. If you built the standalone binary, use `pget` directly.
+If running from the clone, use `python3 app/main.py` in place of `pget`.
 
 ```bash
 # Search for available packages
@@ -100,8 +108,6 @@ pget update yday
 # Remove an app
 pget remove yday
 ```
-
-**Note:** If running from source without building, replace `pget` with `python app/main.py` in all commands above.
 
 ## Features
 
